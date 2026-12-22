@@ -20,12 +20,20 @@ I'm too lazy to take screenshots on all platforms, so here's what it looks like 
 
 ## Installation
 
-You can build Cliq from the source, I'm too lazy to make binary releases for now.
+### Homebrew (macOS)
 
 ```bash
-git clone https://github.com/durocodes/cliq
+brew install durocodes/tap/cliq
+```
+
+This compiles from source and installs `Cliq.app` into `/Applications` (along with the `cliq` CLI binary).
+
+### From source
+
+```bash
+git clone https://github.com/DuroCodes/cliq
 cd cliq
 cargo build --release
 ```
 
-Then you'll find the binary in `./target/release/cliq`. If you want to run it without the termial (for macOS), you can make an app bundle, you can use platypus or something similar, but you can do that manually.
+Then you'll find the binary in `./target/release/cliq`.
