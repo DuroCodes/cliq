@@ -1,143 +1,179 @@
+use std::time::Duration;
+
 use eframe::egui;
-use global_hotkey::hotkey::{HotKey, Modifiers};
+use global_hotkey::hotkey::HotKey;
 
 use crate::{
-    app::CliqApp,
-    hotkey::{egui_key_to_code, format_hotkey},
+    app::{CliqApp, State},
+    hotkey::{active_modifiers, egui_key_to_code, format_hotkey},
 };
 
 impl eframe::App for CliqApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.check_hotkey();
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if let Some(state) = self.0.take() {
+            self.0 = Some(render(state, ui));
+        }
+    }
+}
 
-        render_status_panel(self, ctx);
-        render_central_panel(self, ctx);
-        render_hotkey_modal(self, ctx);
+fn render(state: State, ui: &mut egui::Ui) -> State {
+    let ctx = ui.ctx().clone();
+    let state = state.polled_hotkey();
 
-        self.handle_click();
+    let (is_sticky, is_right_click) = draw_status_panel(&state, ui, &ctx);
+    let (is_setting_hotkey, delay_ms) = draw_central_panel(&state, ui);
+    let next_hotkey = draw_hotkey_modal(&state, &ctx);
+
+    let state = State {
+        is_sticky,
+        is_right_click,
+        is_setting_hotkey: state.is_setting_hotkey || is_setting_hotkey,
+        delay_ms,
+        ..state
+    };
+
+    let state = match next_hotkey {
+        Some(hotkey) => state.rebind_hotkey(hotkey),
+        None => state,
+    };
+
+    let state = state.ticked_click();
+
+    if state.is_enabled || state.is_setting_hotkey {
         ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(Duration::from_millis(50));
     }
+
+    state
 }
 
-fn render_status_panel(app: &mut CliqApp, ctx: &egui::Context) {
-    egui::TopBottomPanel::top("status_panel").show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong("Status:");
-            let status = if app.is_enabled { "ON" } else { "OFF" };
-            ui.add(egui::Label::new(egui::RichText::new(status).color(
-                if app.is_enabled {
-                    egui::Color32::GREEN
+fn draw_status_panel(state: &State, ui: &mut egui::Ui, ctx: &egui::Context) -> (bool, bool) {
+    egui::Panel::top("status_panel")
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Status:");
+
+                let (status, color) = if state.is_enabled {
+                    ("ON", egui::Color32::GREEN)
                 } else {
-                    egui::Color32::GRAY
-                },
-            )))
-            .on_hover_text("Press hotkey to toggle");
+                    ("OFF", egui::Color32::GRAY)
+                };
 
-            ui.separator();
+                ui.add(egui::Label::new(egui::RichText::new(status).color(color)))
+                    .on_hover_text("Press hotkey to toggle");
 
-            if ui.checkbox(&mut app.is_sticky, "Sticky").changed() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(match app.is_sticky {
-                    true => egui::WindowLevel::AlwaysOnTop,
-                    false => egui::WindowLevel::Normal,
-                }));
-            }
+                ui.separator();
 
-            ui.separator();
-
-            ui.checkbox(&mut app.is_right_click, "Right").changed();
-        });
-    });
-}
-
-fn render_central_panel(app: &mut CliqApp, ctx: &egui::Context) {
-    egui::CentralPanel::default().show(ctx, |ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.style_mut().spacing.window_margin = egui::Margin::ZERO;
-
-        ui.horizontal(|ui| {
-            ui.strong("Hotkey:");
-            if ui
-                .button(format_hotkey(&app.hotkey))
-                .on_hover_text("Click to change hotkey")
-                .clicked()
-            {
-                app.is_setting_hotkey = true;
-            }
-        });
-
-        ui.add(egui::Separator::default().spacing(2.0));
-
-        ui.horizontal(|ui| {
-            ui.set_min_width(60.0);
-            ui.strong("Delay:");
-            ui.add(
-                egui::DragValue::new(&mut app.delay_ms)
-                    .speed(1)
-                    .range(1..=1000)
-                    .suffix(" ms"),
-            );
-        });
-    });
-}
-
-fn render_hotkey_modal(app: &mut CliqApp, ctx: &egui::Context) {
-    if app.is_setting_hotkey {
-        egui::Window::new("Set Hotkey")
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size(egui::vec2(200.0, 80.0))
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.label("Press any key combination...");
-
-                let mut modifiers = Vec::new();
-                if ctx.input(|i| i.modifiers.ctrl) {
-                    modifiers.push("Ctrl");
-                }
-                if ctx.input(|i| i.modifiers.shift) {
-                    modifiers.push("Shift");
-                }
-                if ctx.input(|i| i.modifiers.alt) {
-                    modifiers.push("Alt");
-                }
-                if ctx.input(|i| i.modifiers.mac_cmd) {
-                    modifiers.push("Cmd");
-                }
-
-                if let Some(key) = ctx.input(|i| i.keys_down.iter().next().copied()) {
-                    let key_name = if modifiers.is_empty() {
-                        format!("{key:?}")
+                let mut is_sticky = state.is_sticky;
+                if ui.checkbox(&mut is_sticky, "Sticky").changed() {
+                    let level = if is_sticky {
+                        egui::WindowLevel::AlwaysOnTop
                     } else {
-                        format!("{} + {key:?}", modifiers.join(" + "))
+                        egui::WindowLevel::Normal
                     };
-                    ui.label(&key_name);
-
-                    let mut mods = None;
-                    if !modifiers.is_empty() {
-                        let modifier_map = [
-                            ("Ctrl", Modifiers::CONTROL),
-                            ("Shift", Modifiers::SHIFT),
-                            ("Alt", Modifiers::ALT),
-                            ("Cmd", Modifiers::SUPER),
-                        ];
-
-                        let m = modifier_map
-                            .iter()
-                            .filter(|(name, _)| modifiers.contains(name))
-                            .fold(Modifiers::empty(), |acc, (_, m)| acc | *m);
-
-                        mods = Some(m);
-                    }
-
-                    if let Some(code) = egui_key_to_code(key) {
-                        let new_hotkey = HotKey::new(mods, code);
-                        if let Ok(()) = app.manager.register(new_hotkey) {
-                            let _ = app.manager.unregister(app.hotkey);
-                            app.hotkey = new_hotkey;
-                            app.is_setting_hotkey = false;
-                        }
-                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                 }
-            });
+
+                ui.separator();
+
+                let mut is_right_click = state.is_right_click;
+                ui.checkbox(&mut is_right_click, "Right");
+
+                (is_sticky, is_right_click)
+            })
+            .inner
+        })
+        .inner
+}
+
+fn draw_central_panel(state: &State, ui: &mut egui::Ui) -> (bool, u64) {
+    egui::CentralPanel::default()
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.style_mut().spacing.window_margin = egui::Margin::ZERO;
+
+            let start_setting = ui
+                .horizontal(|ui| {
+                    ui.strong("Hotkey:");
+                    ui.button(format_hotkey(&state.hotkey))
+                        .on_hover_text("Click to change hotkey")
+                        .clicked()
+                })
+                .inner;
+
+            ui.add(egui::Separator::default().spacing(2.0));
+
+            let delay_ms = ui
+                .horizontal(|ui| {
+                    ui.set_min_width(60.0);
+                    ui.strong("Delay:");
+
+                    let mut delay_ms = state.delay_ms;
+                    ui.add(
+                        egui::DragValue::new(&mut delay_ms)
+                            .speed(1)
+                            .range(1..=1000)
+                            .suffix(" ms"),
+                    );
+                    delay_ms
+                })
+                .inner;
+
+            (start_setting, delay_ms)
+        })
+        .inner
+}
+
+fn draw_hotkey_modal(state: &State, ctx: &egui::Context) -> Option<HotKey> {
+    if !state.is_setting_hotkey {
+        return None;
     }
+
+    let (egui_mods, pressed_key) = ctx.input(|i| {
+        let key = i
+            .events
+            .iter()
+            .find_map(|event| match event {
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } if egui_key_to_code(*key).is_some() => Some(*key),
+                _ => None,
+            })
+            .or_else(|| {
+                i.keys_down
+                    .iter()
+                    .copied()
+                    .find(|key| egui_key_to_code(*key).is_some())
+            });
+
+        (i.modifiers, key)
+    });
+    let (mods, mod_names) = active_modifiers(egui_mods);
+
+    egui::Window::new("Set Hotkey")
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(egui::vec2(200.0, 80.0))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label("Press any key combination...");
+
+            let preview = mod_names
+                .iter()
+                .copied()
+                .chain(pressed_key.map(egui::Key::name))
+                .collect::<Vec<_>>()
+                .join(" + ");
+
+            if !preview.is_empty() {
+                ui.label(preview);
+            }
+
+            pressed_key
+                .and_then(egui_key_to_code)
+                .map(|code| HotKey::new(mods, code))
+        })
+        .and_then(|response| response.inner)
+        .flatten()
 }

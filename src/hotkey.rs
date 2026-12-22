@@ -41,7 +41,6 @@ pub fn egui_key_to_code(key: egui::Key) -> Option<Code> {
         egui::Key::F10 => Some(Code::F10),
         egui::Key::F11 => Some(Code::F11),
         egui::Key::F12 => Some(Code::F12),
-        // there are theoretically up to F35 😭
         egui::Key::ArrowDown => Some(Code::ArrowDown),
         egui::Key::ArrowLeft => Some(Code::ArrowLeft),
         egui::Key::ArrowRight => Some(Code::ArrowRight),
@@ -85,27 +84,37 @@ pub fn egui_key_to_code(key: egui::Key) -> Option<Code> {
         egui::Key::Slash => Some(Code::Slash),
         egui::Key::Space => Some(Code::Space),
         egui::Key::Tab => Some(Code::Tab),
-        _ => None, // there's probably some weird edge case
+        _ => None,
     }
 }
 
-pub fn format_hotkey(hotkey: &HotKey) -> String {
-    let modifier_map = [
-        (Modifiers::CONTROL, "Ctrl"),
-        (Modifiers::SHIFT, "Shift"),
-        (Modifiers::ALT, "Alt"),
-        (Modifiers::SUPER, "Cmd"),
+pub fn active_modifiers(mods: egui::Modifiers) -> (Option<Modifiers>, Vec<&'static str>) {
+    let entries = [
+        (mods.ctrl, Modifiers::CONTROL, "Ctrl"),
+        (mods.shift, Modifiers::SHIFT, "Shift"),
+        (mods.alt, Modifiers::ALT, "Alt"),
+        (mods.mac_cmd, Modifiers::SUPER, "Cmd"),
     ];
 
-    let mut parts = modifier_map
+    let flags = entries
         .iter()
-        .filter(|(m, _)| hotkey.mods.contains(*m))
-        .map(|(_, name)| *name)
-        .collect::<Vec<&str>>();
+        .filter(|(active, _, _)| *active)
+        .fold(Modifiers::empty(), |acc, (_, flag, _)| acc | *flag);
 
-    let hotkey_name = hotkey.to_string();
-    parts.push(match &hotkey.key {
-        // alphabetic keys have 'Key' prefix, which is ugly
+    let names = entries
+        .iter()
+        .filter(|(active, _, _)| *active)
+        .map(|(_, _, name)| *name)
+        .collect();
+
+    let modifiers = (!flags.is_empty()).then_some(flags);
+
+    (modifiers, names)
+}
+
+pub fn format_hotkey(hotkey: &HotKey) -> String {
+    let fallback = hotkey.to_string();
+    let key_name = match hotkey.key {
         Code::KeyA => "A",
         Code::KeyB => "B",
         Code::KeyC => "C",
@@ -132,8 +141,19 @@ pub fn format_hotkey(hotkey: &HotKey) -> String {
         Code::KeyX => "X",
         Code::KeyY => "Y",
         Code::KeyZ => "Z",
-        _ => &hotkey_name, // all other keys have normal names
-    });
+        _ => &fallback,
+    };
 
-    parts.join(" + ")
+    [
+        (Modifiers::CONTROL, "Ctrl"),
+        (Modifiers::SHIFT, "Shift"),
+        (Modifiers::ALT, "Alt"),
+        (Modifiers::SUPER, "Cmd"),
+    ]
+    .into_iter()
+    .filter(|(flag, _)| hotkey.mods.contains(*flag))
+    .map(|(_, name)| name)
+    .chain(std::iter::once(key_name))
+    .collect::<Vec<_>>()
+    .join(" + ")
 }
